@@ -4,7 +4,8 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod';
 import { auditUrl } from './audit.js';
 import { BOTS } from './bots.js';
-import { toMarkdown } from './report.js';
+import { compareToMarkdown, siteToMarkdown, toMarkdown } from './report.js';
+import { auditSite, compareSites } from './site.js';
 
 const server = new McpServer({ name: 'geo-auditor', version: '0.1.0' });
 const readOnly = { readOnlyHint: true, openWorldHint: true } as const;
@@ -29,7 +30,58 @@ server.registerTool(
       const report = await auditUrl(url, { probeBots });
       return { content: [{ type: 'text', text: format === 'json' ? JSON.stringify(report, null, 2) : toMarkdown(report) }] };
     } catch (e) {
-      return { isError: true, content: [{ type: 'text', text: e instanceof Error ? e.message : String(e) }] };
+      return errorResult(e);
+    }
+  },
+);
+
+const errorResult = (e: unknown) => ({ isError: true, content: [{ type: 'text' as const, text: e instanceof Error ? e.message : String(e) }] });
+
+server.registerTool(
+  'audit_site',
+  {
+    title: 'GEO audit of a whole site, by template',
+    description:
+      'Reads the sitemap, groups URLs by shape (a proxy for CMS templates), audits the home page plus one sample per template, ' +
+      'and reports each issue against the number of URLs its template renders ("fix once, fixes N pages"). Includes product-data ' +
+      'checks for commerce templates. Makes roughly 30-60 HTTP requests to the site.',
+    inputSchema: {
+      url: z.string().describe('Site home page, e.g. "www.example.com".'),
+      maxTemplates: z.number().int().min(1).max(20).default(8).describe('Templates to sample besides the home page.'),
+      format: z.enum(['markdown', 'json']).default('markdown'),
+    },
+    annotations: readOnly,
+  },
+  async ({ url, maxTemplates, format }) => {
+    try {
+      const report = await auditSite(url, { maxTemplates });
+      return { content: [{ type: 'text', text: format === 'json' ? JSON.stringify(report, null, 2) : siteToMarkdown(report) }] };
+    } catch (e) {
+      return errorResult(e);
+    }
+  },
+);
+
+server.registerTool(
+  'compare_sites',
+  {
+    title: 'Compare GEO readiness of several sites',
+    description:
+      'Runs audit_site on each URL in turn and returns a side-by-side table: overall and pillar scores, structured-data coverage, ' +
+      'product-data coverage. Use it to benchmark a client against its competitors. Slow: about one site-audit per URL.',
+    inputSchema: {
+      urls: z.array(z.string()).min(2).max(6).describe('Home pages to compare; put the client first.'),
+      maxTemplates: z.number().int().min(1).max(12).default(6),
+      format: z.enum(['markdown', 'json']).default('markdown'),
+    },
+    annotations: readOnly,
+  },
+  async ({ urls, maxTemplates, format }) => {
+    try {
+      const results = await compareSites(urls, { maxTemplates });
+      return { content: [{ type: 'text', text: format === 'json' ? JSON.stringify(results, null, 2) : compareToMarkdown(results) }] };
+    } catch (e) {
+      return errorResult(e);
     }
   },
 );
