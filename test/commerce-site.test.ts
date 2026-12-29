@@ -93,6 +93,14 @@ describe('commerce check', () => {
   });
 });
 
+describe('content structure', () => {
+  it('flags a double-encoded meta description (Cambro: "industry&#39;s")', async () => {
+    const html = page('', '').replace('<meta name="description" content="d">', '<meta name="description" content="the industry&amp;#39;s largest">');
+    const cs = (await auditPage(html)).checks.find((c) => c.id === 'content-structure')!;
+    expect(cs.findings.map((f) => f.message).join(' ')).toContain('double-encoded: crawlers and AI answers see a literal "&#39;"');
+  });
+});
+
 describe('structured data', () => {
   it('accepts microdata as structured data (not only JSON-LD)', async () => {
     const r = await auditPage(page('', '<div itemscope itemtype="https://schema.org/Article"></div>'));

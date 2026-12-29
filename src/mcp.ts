@@ -4,8 +4,10 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod';
 import { auditUrl } from './audit.js';
 import { BOTS } from './bots.js';
+import { generateFixes } from './fixes.js';
+import { kqlMarkdown } from './kql.js';
 import { analyzeLogs } from './logs/analyze.js';
-import { compareToMarkdown, logsToMarkdown, siteToMarkdown, toMarkdown } from './report.js';
+import { compareToMarkdown, fixesToMarkdown, logsToMarkdown, siteToMarkdown, toMarkdown } from './report.js';
 import { auditSite, compareSites } from './site.js';
 
 const server = new McpServer({ name: 'geo-auditor', version: '0.1.0' });
@@ -113,6 +115,45 @@ server.registerTool(
       return errorResult(e);
     }
   },
+);
+
+server.registerTool(
+  'generate_fixes',
+  {
+    title: 'Structured-data fixes per template',
+    description:
+      'Audits the site by template, then for each template failing structured data or product data proposes the fix: target JSON-LD ' +
+      'filled with the sample page\'s real values, a field-to-CMS mapping table, an Optimizely Razor partial skeleton, and a ticket with ' +
+      'acceptance criteria. Each fix is re-checked by the auditor. With `logs`, fixes are ordered by AI-crawler demand.',
+    inputSchema: {
+      url: z.string().describe('Site home page.'),
+      maxTemplates: z.number().int().min(1).max(20).default(8),
+      logs: z.array(z.string()).optional().describe('Local server-log files or directories, to order fixes by AI demand.'),
+    },
+    annotations: readOnly,
+  },
+  async ({ url, maxTemplates, logs }) => {
+    try {
+      const { site, fixes } = await generateFixes(url, { maxTemplates, logs });
+      return { content: [{ type: 'text', text: [fixesToMarkdown(site, fixes), ...fixes.map((f) => f.ticket)].join('\n\n---\n\n') }] };
+    } catch (e) {
+      return errorResult(e);
+    }
+  },
+);
+
+server.registerTool(
+  'app_insights_queries',
+  {
+    title: 'Application Insights queries for crawler and AI-referral charts',
+    description:
+      'Returns KQL to paste into Application Insights → Logs: crawler requests per day (timechart), top crawlers with refusals ' +
+      '(bar chart), pages fetched for live AI answers, and visits from AI answers per week. Needs the request user-agent in ' +
+      'customDimensions.UserAgent.',
+    inputSchema: { days: z.number().int().min(1).max(90).default(30) },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  async ({ days }) => ({ content: [{ type: 'text', text: kqlMarkdown(days) }] }),
 );
 
 server.registerTool(

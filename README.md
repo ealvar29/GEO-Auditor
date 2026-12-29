@@ -20,6 +20,18 @@ Runs as a **CLI** and as an **MCP server**, over one shared core.
 | `site` | Reads the sitemap, groups URLs by shape (a proxy for CMS templates), audits the home page + one sample per template, and reports each issue against the URLs it reaches: **fix once in the template, fix every URL it renders**. Markup issues scale by template; per-page settings (noindex, canonical) count only the sampled page; robots.txt/sitemap issues are site-wide. Only the default locale is sampled. |
 | `compare` | `site` for several URLs, side by side: a client against its competitors. |
 | `logs` | Reads server logs and reports which search and AI crawlers actually visited, what they got, and whether each was real (see below). |
+| `fixes` | For each template failing structured data or product data: target JSON-LD filled with the sample page's real values, a field-to-CMS mapping (where each value was found, what should supply it), an Optimizely Razor partial, and a ticket with acceptance criteria. Every fix is **re-checked by the auditor**; `--logs` orders fixes by AI-crawler demand. `--out <dir>` writes one `.md` + `.cshtml` per template. |
+| `kql` | Application Insights queries (timechart, bar chart, live-answer pages, AI referrals per week) for sites whose request telemetry carries `customDimensions.UserAgent`. |
+
+### Getting DXP logs
+
+```powershell
+$env:DXP_CLIENT_KEY = '…'; $env:DXP_CLIENT_SECRET = '…'   # a key with access to that environment
+.\scripts\fetch-dxp-logs.ps1 -ProjectId <guid> -Environment Production -Days 7 -OutDir C:\temp\site-logs
+```
+
+Downloads the `insights-logs-appservicehttplogs` container (Azure `AppServiceHTTPLogs` JSON), skipping
+deployment slots. Keep `-OutDir` outside any repository: logs hold visitor IPs.
 
 ### Log mode: what real crawlers did
 
@@ -104,5 +116,5 @@ Tools (all read-only): `audit_url`, `audit_site`, `compare_sites`, `analyze_craw
 2. **AI visibility probe**: run a fixed set of buying-intent questions through AI search APIs monthly and record
    whether the brand is named or linked (share of AI answers). This is the client-facing outcome metric.
 3. **Log fetching**: pull DXP / Cloudflare logs directly instead of from downloaded files; trend over time.
-4. **Fix generation**: emit JSON-LD snippets for Optimizely CMS page types, and Jira tickets per failed check.
+4. **Fix generation, next steps**: read the real content-type property names from a client repo to fill the Razor mapping; open the Jira ticket directly.
 5. **Opal tools**: expose the same tools to Optimizely Opal (the `Jaxon.Redirector.Opal` pattern).

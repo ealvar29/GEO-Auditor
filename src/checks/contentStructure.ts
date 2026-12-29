@@ -41,6 +41,16 @@ export const contentStructure: Check = (ctx) => {
     });
   }
 
+  // The parser already decoded one level of entities; any left were encoded twice at the source.
+  const garbled = [['title', title], ['meta description', metaDescription]].find(([, v]) => v && /&(#\d+|#x[\da-f]+|amp|quot|apos|lt|gt);/i.test(v));
+  if (garbled) {
+    findings.push({
+      status: 'warn',
+      message: `The ${garbled[0]} is double-encoded: crawlers and AI answers see a literal "${/&[#\w]+;/.exec(garbled[1]!)![0]}" ("${clip(garbled[1]!, 60)}").`,
+      fix: 'Encode the text once: the template is escaping an already-escaped value (e.g. Html.Encode on a string the CMS stored encoded).',
+    });
+  }
+
   if (!lang) findings.push({ status: 'warn', message: 'No lang attribute on <html>.', fix: 'Add lang (e.g. lang="en") so the language is unambiguous.' });
   if (!og['og:title'] || !og['og:description']) {
     findings.push({ status: 'info', message: 'Open Graph title/description incomplete (used by link previews and some AI tools).' });

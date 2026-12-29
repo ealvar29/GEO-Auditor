@@ -21,7 +21,13 @@ export interface PageFacts {
   prices: string[];
   /** Hints that this is a product page even without markup (analytics product attributes, add-to-cart). */
   productSignals: string[];
+  /** First value of each analytics product attribute, e.g. { sku: "8SFSCW135" }: seed values for a fix. */
+  productAttrs: Record<string, string>;
+  /** Links to the brand's social profiles: the `sameAs` of an Organization. */
+  socialLinks: string[];
 }
+
+const SOCIAL = /^https?:\/\/(?:www\.)?(?:linkedin\.com|facebook\.com|x\.com|twitter\.com|youtube\.com|instagram\.com|tiktok\.com|pinterest\.com)\//i;
 
 // Structural view of a parse5 node; avoids coupling to parse5's internal type names.
 interface Node {
@@ -41,7 +47,7 @@ const ADD_TO_CART = /\badd to (?:cart|basket|bag)\b/i;
 export function extractFacts(html: string): PageFacts {
   const facts: PageFacts = {
     metaRobots: [], headings: [], jsonLd: [], wordCount: 0, og: {}, emptyAppRoot: false,
-    microdataTypes: [], prices: [], productSignals: [],
+    microdataTypes: [], prices: [], productSignals: [], productAttrs: {}, socialLinks: [],
   };
   walk(parse(html) as unknown as Node, false, facts);
   if (facts.og['og:type']?.toLowerCase().includes('product')) addSignal(facts, 'og:type=product');
@@ -73,7 +79,15 @@ function visitElement(node: Node, tag: string, facts: PageFacts): void {
     }
     // e.g. Cambro's data-ga-product-sku: the page labels its product for analytics, not for AI.
     // Not product-id: listings and cart widgets carry ids on pages that are not product pages.
-    if (/^data-[\w-]*product-(?:sku|name|price)$/.test(a.name)) addSignal(facts, a.name);
+    const productAttr = /^data-[\w-]*product-(sku|name|price)$/.exec(a.name);
+    if (productAttr) {
+      addSignal(facts, a.name);
+      if (a.value.trim()) facts.productAttrs[productAttr[1]!] ??= a.value.trim();
+    }
+  }
+  if (tag === 'a') {
+    const href = attr('href');
+    if (href && SOCIAL.test(href) && !facts.socialLinks.includes(href) && facts.socialLinks.length < 10) facts.socialLinks.push(href);
   }
   switch (tag) {
     case 'html':

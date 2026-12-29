@@ -1,3 +1,4 @@
+import type { FixProposal } from './fixes.js';
 import type { LogReport } from './logs/analyze.js';
 import type { SiteReport } from './site.js';
 import type { AuditReport, Pillar, Status } from './types.js';
@@ -88,6 +89,26 @@ export function compareToMarkdown(results: (SiteReport | { site: string; error: 
   ];
   for (const r of results) if ('error' in r) lines.push('', `❌ ${r.site}: ${r.error}`);
   return lines.join('\n');
+}
+
+export function fixesToMarkdown(site: SiteReport, fixes: FixProposal[]): string {
+  const reach = fixes.reduce((s, f) => s + f.urls, 0);
+  const withDemand = fixes.some((f) => f.aiDemand !== undefined);
+  return [
+    `# Structured-data fixes: ${site.site}`,
+    '',
+    `${fixes.length} template fix(es) reaching ${n(reach)} of ${n(site.totalUrls)} sitemap URLs. Ordered by ${withDemand ? 'AI-crawler demand, then ' : ''}product pages first, then reach.`,
+    '',
+    `| # | Template | Type | URLs | ${withDemand ? 'AI fetches | ' : ''}Effort | After fix: structured · product | Ticket |`,
+    `|---|---|---|---|${withDemand ? '---|' : ''}---|---|---|`,
+    ...fixes.map(
+      (f, i) =>
+        `| ${i + 1} | \`${f.pattern}\` | ${f.jsonLd.map((j) => j['@type']).join(' + ')} | ${n(f.urls)} | ${withDemand ? `${n(f.aiDemand ?? 0)} | ` : ''}${f.effort} | ` +
+        `${ICON[f.selfCheck.structuredData]} · ${ICON[f.selfCheck.commerce]} | ${f.slug}.md |`,
+    ),
+    '',
+    '_"After fix" re-runs the auditor on the generated markup. ⚠️ there means a field the page does not show (e.g. availability) still has to be mapped from the CMS._',
+  ].join('\n');
 }
 
 const ROLE_LABEL: Record<string, string> = {
