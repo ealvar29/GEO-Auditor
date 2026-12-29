@@ -1,5 +1,6 @@
 import { isIP } from 'node:net';
 import { botAccess } from './checks/botAccess.js';
+import { commerce } from './checks/commerce.js';
 import { contentStructure } from './checks/contentStructure.js';
 import { indexability } from './checks/indexability.js';
 import { llmsTxt } from './checks/llmsTxt.js';
@@ -12,7 +13,7 @@ import { extractFacts } from './html.js';
 import { parseRobots } from './robots.js';
 import type { AuditContext, AuditReport, Check, CheckResult, Pillar, Status } from './types.js';
 
-export const CHECKS: Check[] = [robotsRules, botAccess, sitemap, indexability, rendering, structuredData, contentStructure, llmsTxt];
+export const CHECKS: Check[] = [robotsRules, botAccess, sitemap, indexability, rendering, structuredData, commerce, contentStructure, llmsTxt];
 
 export interface AuditOptions {
   fetcher?: Fetcher;

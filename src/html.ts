@@ -15,6 +15,12 @@ export interface PageFacts {
   og: Record<string, string>;
   /** An empty `#root`/`#app`/`#__next` mount point: the content is rendered client-side. */
   emptyAppRoot: boolean;
+  /** Schema.org types declared as microdata (`itemtype`), the other valid structured-data format. */
+  microdataTypes: string[];
+  /** Up to 3 prices shown in the visible content, e.g. "$25.10". */
+  prices: string[];
+  /** Hints that this is a product page even without markup (analytics product attributes, add-to-cart). */
+  productSignals: string[];
 }
 
 // Structural view of a parse5 node; avoids coupling to parse5's internal type names.
@@ -29,16 +35,25 @@ interface Node {
 const NON_CONTENT = new Set(['script', 'style', 'noscript', 'template', 'head', 'svg']);
 const APP_ROOT_IDS = new Set(['root', 'app', '__next', '__nuxt', 'svelte']);
 const WORD = /\p{L}[\p{L}\p{N}'’-]*/gu;
+const PRICE = /(?:[$€£]\s?\d{1,3}(?:[,.]\d{3})*(?:[.,]\d{2})|\d{1,3}(?:[,.]\d{3})*[.,]\d{2}\s?(?:€|USD|EUR|GBP))/g;
+const ADD_TO_CART = /\badd to (?:cart|basket|bag)\b/i;
 
 export function extractFacts(html: string): PageFacts {
-  const facts: PageFacts = { metaRobots: [], headings: [], jsonLd: [], wordCount: 0, og: {}, emptyAppRoot: false };
+  const facts: PageFacts = {
+    metaRobots: [], headings: [], jsonLd: [], wordCount: 0, og: {}, emptyAppRoot: false,
+    microdataTypes: [], prices: [], productSignals: [],
+  };
   walk(parse(html) as unknown as Node, false, facts);
+  if (facts.og['og:type']?.toLowerCase().includes('product')) addSignal(facts, 'og:type=product');
   return facts;
 }
 
 function walk(node: Node, inNonContent: boolean, facts: PageFacts): void {
   if (node.nodeName === '#text') {
-    if (!inNonContent) facts.wordCount += node.value?.match(WORD)?.length ?? 0;
+    if (inNonContent || !node.value) return;
+    facts.wordCount += node.value.match(WORD)?.length ?? 0;
+    if (facts.prices.length < 3) facts.prices.push(...(node.value.match(PRICE) ?? []).slice(0, 3 - facts.prices.length));
+    if (ADD_TO_CART.test(node.value)) addSignal(facts, '"add to cart" text');
     return;
   }
   const tag = node.tagName;
@@ -49,6 +64,17 @@ function walk(node: Node, inNonContent: boolean, facts: PageFacts): void {
 
 function visitElement(node: Node, tag: string, facts: PageFacts): void {
   const attr = (name: string) => node.attrs?.find((a) => a.name === name)?.value;
+  for (const a of node.attrs ?? []) {
+    if (a.name === 'itemtype') {
+      for (const t of a.value.split(/\s+/)) {
+        const type = t.split('/').pop();
+        if (type && !facts.microdataTypes.includes(type)) facts.microdataTypes.push(type);
+      }
+    }
+    // e.g. Cambro's data-ga-product-sku: the page labels its product for analytics, not for AI.
+    // Not product-id: listings and cart widgets carry ids on pages that are not product pages.
+    if (/^data-[\w-]*product-(?:sku|name|price)$/.test(a.name)) addSignal(facts, a.name);
+  }
   switch (tag) {
     case 'html':
       facts.lang = attr('lang')?.trim() || undefined;
@@ -87,6 +113,10 @@ function textOf(node: Node): string {
 }
 
 const collapse = (s: string) => s.replace(/\s+/g, ' ').trim();
+
+function addSignal(facts: PageFacts, signal: string): void {
+  if (!facts.productSignals.includes(signal)) facts.productSignals.push(signal);
+}
 
 export const splitDirectives = (value: string) =>
   value

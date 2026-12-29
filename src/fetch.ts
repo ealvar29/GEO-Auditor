@@ -11,7 +11,13 @@ export interface FetchResult {
 
 export interface FetchOptions {
   userAgent?: string;
+  /** Per-request overrides; sitemaps legitimately run to tens of MB and are slow to serve. */
+  timeoutMs?: number;
+  maxBytes?: number;
 }
+
+/** Limits for sitemap documents: the protocol allows 50 MB, a URL sample needs far less. */
+export const SITEMAP_LIMITS = { timeoutMs: 60_000, maxBytes: 20_000_000 } as const;
 
 /** Injected everywhere so tests can run without the network. */
 export type Fetcher = (url: string, opts?: FetchOptions) => Promise<FetchResult>;
@@ -30,52 +36,69 @@ export function isChallenge(res: FetchResult): boolean {
   return /<title>\s*Just a moment|challenge-platform|_Incapsula_Resource|captcha-delivery\.com|px-captcha/i.test(res.body.slice(0, 20_000));
 }
 
-export function createFetcher({ timeoutMs = 20_000, maxBytes = 5_000_000 } = {}): Fetcher {
+const TRANSIENT = new Set([0, 429, 502, 503, 504]);
+
+export function createFetcher({ timeoutMs = 20_000, maxBytes = 5_000_000, retryDelayMs = 1_500 } = {}): Fetcher {
+  const once = (url: string, opts: FetchOptions) =>
+    fetchOnce(url, opts.userAgent ?? AUDITOR_UA, opts.timeoutMs ?? timeoutMs, opts.maxBytes ?? maxBytes);
   return async (url, opts = {}) => {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-    try {
-      const res = await fetch(url, {
-        headers: {
-          'user-agent': opts.userAgent ?? AUDITOR_UA,
-          accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,text/plain;q=0.8,*/*;q=0.5',
-        },
-        redirect: 'follow',
-        signal: ctrl.signal,
-      });
-      const { text, truncated } = await readCapped(res, maxBytes);
-      return {
-        url,
-        finalUrl: res.url || url,
-        status: res.status,
-        headers: Object.fromEntries(res.headers),
-        body: text,
-        truncated,
-      };
-    } catch (e) {
-      const error = ctrl.signal.aborted ? `timed out after ${timeoutMs} ms` : e instanceof Error ? e.message : String(e);
-      return { url, finalUrl: url, status: 0, headers: {}, body: '', truncated: false, error };
-    } finally {
-      clearTimeout(timer);
-    }
+    const first = await once(url, opts);
+    // A 429 after a burst of crawler probes, or one slow response, is not the site's verdict: retry once.
+    if (!TRANSIENT.has(first.status) || isChallenge(first)) return first;
+    await new Promise((r) => setTimeout(r, retryDelayMs));
+    const second = await once(url, opts);
+    return second.status === 0 && first.status !== 0 ? first : second;
   };
 }
 
-// The pages we audit are untrusted input; never buffer an unbounded body.
-async function readCapped(res: Response, maxBytes: number): Promise<{ text: string; truncated: boolean }> {
-  if (!res.body) return { text: '', truncated: false };
+async function fetchOnce(url: string, userAgent: string, timeoutMs: number, maxBytes: number): Promise<FetchResult> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  const timedOut = () => `timed out after ${timeoutMs} ms`;
+  try {
+    const res = await fetch(url, {
+      headers: { 'user-agent': userAgent, accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,text/plain;q=0.8,*/*;q=0.5' },
+      redirect: 'follow',
+      signal: ctrl.signal,
+    });
+    const { text, truncated, aborted } = await readCapped(res, maxBytes);
+    return {
+      url,
+      finalUrl: res.url || url,
+      status: res.status,
+      headers: Object.fromEntries(res.headers),
+      body: text,
+      truncated,
+      error: aborted ? `${timedOut()}; kept the first ${text.length} characters` : undefined,
+    };
+  } catch (e) {
+    const error = ctrl.signal.aborted ? timedOut() : e instanceof Error ? e.message : String(e);
+    return { url, finalUrl: url, status: 0, headers: {}, body: '', truncated: false, error };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// The pages we audit are untrusted input; never buffer an unbounded body. A body cut off by the
+// size cap or the timeout is kept, flagged as truncated: half a sitemap is still a usable URL sample.
+async function readCapped(res: Response, maxBytes: number): Promise<{ text: string; truncated: boolean; aborted: boolean }> {
+  if (!res.body) return { text: '', truncated: false, aborted: false };
   const reader = res.body.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > maxBytes) {
-      await reader.cancel();
-      return { text: new TextDecoder().decode(Buffer.concat(chunks)), truncated: true };
+  const decode = () => new TextDecoder().decode(Buffer.concat(chunks));
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return { text: decode(), truncated: false, aborted: false };
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel();
+        return { text: decode(), truncated: true, aborted: false };
+      }
+      chunks.push(value);
     }
-    chunks.push(value);
+  } catch {
+    return { text: decode(), truncated: true, aborted: true };
   }
-  return { text: new TextDecoder().decode(Buffer.concat(chunks)), truncated: false };
 }

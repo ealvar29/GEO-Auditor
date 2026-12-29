@@ -1,7 +1,15 @@
 #!/usr/bin/env node
 import { parseArgs } from 'node:util';
 import { auditUrl } from './audit.js';
-import { toMarkdown } from './report.js';
+import { compareToMarkdown, siteToMarkdown, toMarkdown } from './report.js';
+import { auditSite, compareSites } from './site.js';
+
+const USAGE = `Usage:
+  geo-audit [page] <url> [more urls...]     audit single pages
+  geo-audit site <url>                      audit a site, one sample per template from the sitemap
+  geo-audit compare <url> <url> [...]       site audits side by side (e.g. a client vs competitors)
+
+Options: --json  --no-bot-probe  --allow-private  --templates <n> (site/compare, default 8)`;
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -9,22 +17,44 @@ const { values, positionals } = parseArgs({
     json: { type: 'boolean', default: false },
     'no-bot-probe': { type: 'boolean', default: false },
     'allow-private': { type: 'boolean', default: false },
+    templates: { type: 'string', default: '8' },
   },
 });
 
-if (!positionals.length) {
-  console.error('Usage: geo-audit <url> [more urls...] [--json] [--no-bot-probe] [--allow-private]');
+const mode = ['page', 'site', 'compare'].includes(positionals[0] ?? '') ? positionals.shift()! : 'page';
+if (!positionals.length || (mode === 'compare' && positionals.length < 2)) {
+  console.error(USAGE);
   process.exit(2);
 }
 
+const allowPrivateHosts = values['allow-private'];
+const siteOpts = { allowPrivateHosts, maxTemplates: Number(values.templates) || 8 };
+const print = (data: unknown, markdown: string) => console.log(values.json ? JSON.stringify(data, null, 2) : markdown);
+
 let failed = false;
-for (const url of positionals) {
-  try {
-    const report = await auditUrl(url, { probeBots: !values['no-bot-probe'], allowPrivateHosts: values['allow-private'] });
-    console.log(values.json ? JSON.stringify(report, null, 2) : toMarkdown(report));
-  } catch (e) {
-    failed = true;
-    console.error(`${url}: ${e instanceof Error ? e.message : e}`);
+try {
+  if (mode === 'compare') {
+    const results = await compareSites(positionals, siteOpts);
+    failed = results.some((r) => 'error' in r);
+    print(results, compareToMarkdown(results));
+  } else {
+    for (const url of positionals) {
+      try {
+        if (mode === 'site') {
+          const report = await auditSite(url, siteOpts);
+          print(report, siteToMarkdown(report));
+        } else {
+          const report = await auditUrl(url, { probeBots: !values['no-bot-probe'], allowPrivateHosts });
+          print(report, toMarkdown(report));
+        }
+      } catch (e) {
+        failed = true;
+        console.error(`${url}: ${e instanceof Error ? e.message : e}`);
+      }
+    }
   }
+} catch (e) {
+  failed = true;
+  console.error(e instanceof Error ? e.message : e);
 }
 process.exit(failed ? 1 : 0);

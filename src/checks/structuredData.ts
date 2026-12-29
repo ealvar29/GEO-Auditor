@@ -1,35 +1,36 @@
+import { parseJsonLd, typesOf } from '../jsonld.js';
 import type { Check, Finding } from '../types.js';
 import { result } from './result.js';
 
+const ORG_TYPES = ['Organization', 'Corporation', 'LocalBusiness', 'OnlineStore', 'NGO', 'EducationalOrganization'];
+
 export const structuredData: Check = (ctx) => {
-  const title = 'Structured data (JSON-LD)';
+  const title = 'Structured data (JSON-LD / microdata)';
   const findings: Finding[] = [];
-  const types = new Set<string>();
+  const { nodes, invalidBlocks } = parseJsonLd(ctx.facts.jsonLd);
+  const types = new Set([...nodes.flatMap(typesOf), ...ctx.facts.microdataTypes]);
 
-  ctx.facts.jsonLd.forEach((raw, i) => {
-    try {
-      collectTypes(JSON.parse(stripWrappers(raw)), types);
-    } catch {
-      findings.push({
-        status: 'fail',
-        message: `JSON-LD block ${i + 1} is not valid JSON, so crawlers ignore it.`,
-        fix: 'Fix the JSON syntax; validate with https://validator.schema.org.',
-      });
-    }
-  });
-
-  if (!ctx.facts.jsonLd.length) {
+  for (const i of invalidBlocks) {
     findings.push({
       status: 'fail',
-      message: 'No JSON-LD structured data. An AI has to guess what this page is (a product? an article? who publishes it?).',
+      message: `JSON-LD block ${i} is not valid JSON, so crawlers ignore it.`,
+      fix: 'Fix the JSON syntax; validate with https://validator.schema.org.',
+    });
+  }
+
+  if (!types.size && !invalidBlocks.length) {
+    findings.push({
+      status: 'fail',
+      message: 'No structured data (neither JSON-LD nor microdata). An AI has to guess what this page is (a product? an article? who publishes it?).',
       fix: 'Add Organization + WebSite JSON-LD sitewide, and Product / Article / FAQPage / BreadcrumbList on matching page types.',
     });
   } else if (types.size) {
-    findings.push({ status: 'pass', message: `Schema.org types found: ${[...types].sort().join(', ')}.` });
+    const via = [ctx.facts.jsonLd.length && 'JSON-LD', ctx.facts.microdataTypes.length && 'microdata'].filter(Boolean).join(' + ');
+    findings.push({ status: 'pass', message: `Schema.org types found (${via}): ${[...types].sort().join(', ')}.` });
   }
 
   const isHome = new URL(ctx.page.finalUrl).pathname.replace(/\/+$/, '') === '';
-  if (isHome && ctx.facts.jsonLd.length && !types.has('Organization') && !hasSubtype(types)) {
+  if (isHome && types.size && !ORG_TYPES.some((t) => types.has(t))) {
     findings.push({
       status: 'warn',
       message: 'The home page has no Organization markup: the brand identity (name, logo, sameAs profiles) is not stated.',
@@ -38,22 +39,3 @@ export const structuredData: Check = (ctx) => {
   }
   return result('structured-data', title, 'understandability', 3, findings);
 };
-
-// CMS templates sometimes wrap JSON-LD in CDATA or HTML comments.
-const stripWrappers = (raw: string) =>
-  raw
-    .trim()
-    .replace(/^<!--|-->$/g, '')
-    .replace(/^\s*\/\/\s*<!\[CDATA\[|\/\/\s*\]\]>\s*$/g, '');
-
-function collectTypes(node: unknown, types: Set<string>): void {
-  if (Array.isArray(node)) return node.forEach((n) => collectTypes(n, types));
-  if (!node || typeof node !== 'object') return;
-  const obj = node as Record<string, unknown>;
-  const t = obj['@type'];
-  for (const name of Array.isArray(t) ? t : [t]) if (typeof name === 'string') types.add(name);
-  if (obj['@graph']) collectTypes(obj['@graph'], types);
-}
-
-const ORG_SUBTYPES = ['Corporation', 'LocalBusiness', 'OnlineStore', 'NGO', 'EducationalOrganization'];
-const hasSubtype = (types: Set<string>) => ORG_SUBTYPES.some((t) => types.has(t));

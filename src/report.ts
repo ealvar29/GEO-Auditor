@@ -1,3 +1,4 @@
+import type { SiteReport } from './site.js';
 import type { AuditReport, Pillar, Status } from './types.js';
 
 const ICON: Record<Status, string> = { pass: '✅', warn: '⚠️', fail: '❌', info: 'ℹ️' };
@@ -35,5 +36,55 @@ export function toMarkdown(report: AuditReport): string {
       lines.push('');
     }
   }
+  return lines.join('\n');
+}
+
+const pct = (v: number | null | undefined) => (v === null || v === undefined ? 'n/a' : `${v}%`);
+const num = (v: number | null | undefined) => (v === null || v === undefined ? 'n/a' : String(v));
+
+export function siteToMarkdown(site: SiteReport): string {
+  const otherLocales = Object.entries(site.locales).filter(([l]) => l !== 'default');
+  const lines = [
+    `# GEO site audit: ${site.site}`,
+    '',
+    `**Site score: ${site.score}/100** (URL-weighted across templates) · ${site.totalUrls} sitemap URLs · audited ${site.auditedAt}`,
+    '',
+    '| Pillar | Score |',
+    '|---|---|',
+    ...PILLARS.map((p) => `| ${p.label} | ${num(site.pillars[p.id])} |`),
+    '',
+  ];
+  if (otherLocales.length) {
+    lines.push(`Locales in the sitemap (only the default was sampled): ${otherLocales.map(([l, n]) => `${l} (${n})`).join(', ')}.`, '');
+  }
+
+  if (site.issues.length) {
+    lines.push('## Fix once in the template, fix every URL it renders', '', '| Issue | Status | URLs affected | Templates |', '|---|---|---|---|');
+    for (const i of site.issues) lines.push(`| ${i.title} | ${ICON[i.status]} | ${i.urlsAffected} | ${i.patterns.map((p) => `\`${p}\``).join(' ')} |`);
+    lines.push('');
+  }
+
+  lines.push('## Templates sampled', '', '| Template | URLs | Score | Sample |', '|---|---|---|---|', `| \`/\` (home) | 1 | ${site.home.score} | ${site.home.finalUrl} |`);
+  for (const t of site.templates) lines.push(`| \`${t.pattern}\` | ${t.urls} | ${t.report ? t.report.score : `error: ${t.error}`} | ${t.sample} |`);
+  return lines.join('\n');
+}
+
+export function compareToMarkdown(results: (SiteReport | { site: string; error: string })[]): string {
+  const ok = results.filter((r): r is SiteReport => 'score' in r).sort((a, b) => b.score - a.score);
+  const lines = [
+    '# GEO comparison',
+    '',
+    '| Site | Score | Find | Read | Understand | Has structured data | Has product markup | Basis |',
+    '|---|---|---|---|---|---|---|---|',
+    ...ok.map(
+      (s) =>
+        `| ${s.site} | **${s.score}** | ${num(s.pillars.discoverability)} | ${num(s.pillars.retrievability)} | ${num(s.pillars.understandability)} | ` +
+        `${pct(s.coverage['structured-data'])} | ${pct(s.coverage['commerce'])} | ` +
+        `${s.templates.length ? `${s.templates.length} templates, ${s.totalUrls} sitemap URLs` : '⚠️ home page only (sitemap unreadable)'} |`,
+    ),
+    '',
+    '_"Has …" = share of sampled URLs whose template declares it at all (complete or not). Product markup counts product templates only._',
+  ];
+  for (const r of results) if ('error' in r) lines.push('', `❌ ${r.site}: ${r.error}`);
   return lines.join('\n');
 }
