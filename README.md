@@ -19,6 +19,27 @@ Runs as a **CLI** and as an **MCP server**, over one shared core.
 | `page` | Audits one URL. |
 | `site` | Reads the sitemap, groups URLs by shape (a proxy for CMS templates), audits the home page + one sample per template, and reports each issue against the URLs it reaches: **fix once in the template, fix every URL it renders**. Markup issues scale by template; per-page settings (noindex, canonical) count only the sampled page; robots.txt/sitemap issues are site-wide. Only the default locale is sampled. |
 | `compare` | `site` for several URLs, side by side: a client against its competitors. |
+| `logs` | Reads server logs and reports which search and AI crawlers actually visited, what they got, and whether each was real (see below). |
+
+### Log mode: what real crawlers did
+
+```bash
+npm run audit -- logs ./logs/ --site www.example.com
+```
+
+Accepts W3C/IIS (Azure App Service file logs), Azure `AppServiceHTTPLogs` JSON, Cloudflare Logpush JSON and
+nginx/Apache combined format, plain or `.gz`, as files or directories. It reports:
+
+- **Requests per crawler** (chart + table): pages vs assets, refusals (401/403/429), 404s, server errors.
+- **Real or spoofed**: each request's IP is checked against the operator's published ranges (OpenAI ×3,
+  Perplexity ×2, Google, Bing). A request logged with a **CDN edge IP** is reported as *behind CDN*, never as
+  spoofed: behind Cloudflare, the origin log holds Cloudflare's address, not the crawler's.
+- **Used in live AI answers**: `ChatGPT-User`, `Claude-User`, `Perplexity-User` and similar fetch a page only when
+  a person's conversation needs it. Their hits are direct evidence the site feeds AI answers.
+- **Visits from AI answers**: referrers `chatgpt.com`, `perplexity.ai`, `claude.ai`, Gemini, Copilot, plus
+  ChatGPT's `utm_source=chatgpt.com` tag.
+- **With `--site`**: the pages AI crawlers read most, joined with a site audit, so fixes are ordered by
+  what AI already reads.
 
 Each pillar scores 0–100 (pass = 1, warn = ½, fail = 0, weighted); the overall score is their mean.
 `llms.txt` is **reported, never scored**: it is a proposal no major AI provider has committed to reading.
@@ -48,7 +69,8 @@ npm run build
 claude mcp add geo-auditor -- node G:/GitKraken/GEO-Auditor/GEO-Auditor/dist/mcp.js
 ```
 
-Tools (all read-only): `audit_url`, `audit_site`, `compare_sites`, `list_ai_crawlers`.
+Tools (all read-only): `audit_url`, `audit_site`, `compare_sites`, `analyze_crawler_logs`, `list_ai_crawlers`.
+`analyze_crawler_logs` reads files on the machine running the server; keep the server local (stdio).
 
 ## What it cannot see (say so in client reports)
 
@@ -81,6 +103,6 @@ Tools (all read-only): `audit_url`, `audit_site`, `compare_sites`, `list_ai_craw
 1. **Microdata validation**: validate Product fields declared as microdata, not just detect them.
 2. **AI visibility probe**: run a fixed set of buying-intent questions through AI search APIs monthly and record
    whether the brand is named or linked (share of AI answers). This is the client-facing outcome metric.
-3. **Log mode**: read CDN / App Service logs to report which real AI crawlers visited and what status they got.
+3. **Log fetching**: pull DXP / Cloudflare logs directly instead of from downloaded files; trend over time.
 4. **Fix generation**: emit JSON-LD snippets for Optimizely CMS page types, and Jira tickets per failed check.
 5. **Opal tools**: expose the same tools to Optimizely Opal (the `Jaxon.Redirector.Opal` pattern).

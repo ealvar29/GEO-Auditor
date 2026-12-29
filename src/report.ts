@@ -1,3 +1,4 @@
+import type { LogReport } from './logs/analyze.js';
 import type { SiteReport } from './site.js';
 import type { AuditReport, Pillar, Status } from './types.js';
 
@@ -86,5 +87,71 @@ export function compareToMarkdown(results: (SiteReport | { site: string; error: 
     '_"Has …" = share of sampled URLs whose template declares it at all (complete or not). Product markup counts product templates only._',
   ];
   for (const r of results) if ('error' in r) lines.push('', `❌ ${r.site}: ${r.error}`);
+  return lines.join('\n');
+}
+
+const ROLE_LABEL: Record<string, string> = {
+  'search-index': 'Search index',
+  'ai-search': 'AI search',
+  'ai-user-fetch': 'AI answer (user-triggered)',
+  'ai-training': 'AI training',
+};
+const n = (v: number) => v.toLocaleString('en-US');
+const bar = (v: number, max: number, width = 24) => '█'.repeat(Math.max(v ? 1 : 0, Math.round((v / max) * width)));
+
+export function logsToMarkdown(r: LogReport): string {
+  const period = r.from && r.to ? `${r.from.slice(0, 10)} → ${r.to.slice(0, 10)}` : 'unknown period';
+  const crawlerHits = r.bots.reduce((s, b) => s + b.hits, 0);
+  const lines = [
+    '# Crawler activity',
+    '',
+    `${n(r.requests)} requests in ${r.files.length} log file(s), ${period}. **${n(crawlerHits)} from known search and AI crawlers.**`,
+    '',
+  ];
+
+  if (r.insights.length) {
+    lines.push('## What it means', '');
+    for (const f of r.insights) lines.push(`- ${ICON[f.status]} ${f.message}${f.fix ? ` **→ ${f.fix}**` : ''}`);
+    lines.push('');
+  }
+
+  if (r.bots.length) {
+    const max = r.bots[0]!.hits;
+    lines.push('## Top crawlers', '', '```');
+    for (const b of r.bots) lines.push(`${b.token.padEnd(20)} ${bar(b.hits, max).padEnd(24)} ${n(b.hits).padStart(8)}  ${ROLE_LABEL[b.role]}`);
+    lines.push('```', '');
+
+    lines.push(
+      '| Crawler | Role | Requests | Pages | OK | Refused | 404 | Verified | Spoofed | Behind CDN |',
+      '|---|---|---|---|---|---|---|---|---|---|',
+      ...r.bots.map(
+        (b) =>
+          `| ${b.token} (${b.operator}) | ${ROLE_LABEL[b.role]} | ${n(b.hits)} | ${n(b.pageHits)} | ${n(b.status.ok)} | ${n(b.status.blocked)} | ${n(b.status.notFound)} | ` +
+          `${n(b.verification.verified)} | ${n(b.verification.spoofed)} | ${n(b.verification['behind-cdn'])} |`,
+      ),
+      '',
+    );
+  }
+
+  if (r.topAiPages.length) {
+    const joined = r.topAiPages.some((p) => p.template);
+    lines.push('## Pages AI crawlers read most', '');
+    lines.push(joined ? '| Page | AI fetches | For a live answer | Template | Structured data | Product data |' : '| Page | AI fetches | For a live answer |');
+    lines.push(joined ? '|---|---|---|---|---|---|' : '|---|---|---|');
+    for (const p of r.topAiPages) {
+      const base = `| ${p.path} | ${n(p.aiHits)} | ${n(p.userFetches)} |`;
+      lines.push(
+        joined
+          ? `${base} \`${p.template?.pattern ?? '?'}\` | ${p.template?.structuredData ? ICON[p.template.structuredData] : 'not sampled'} | ${p.template?.commerce ? ICON[p.template.commerce] : '–'} |`
+          : base,
+      );
+    }
+    lines.push('');
+  }
+
+  if (r.aiReferrals.visits) {
+    lines.push('## Visits from AI answers', '', '| Landing page | Visits |', '|---|---|', ...r.aiReferrals.topLandingPages.map(([p, v]) => `| ${p} | ${n(v)} |`), '');
+  }
+  if (r.rangeErrors.length) lines.push('> IP ranges unavailable for verification: ' + r.rangeErrors.join('; '), '');
   return lines.join('\n');
 }

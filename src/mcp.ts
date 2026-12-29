@@ -4,7 +4,8 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod';
 import { auditUrl } from './audit.js';
 import { BOTS } from './bots.js';
-import { compareToMarkdown, siteToMarkdown, toMarkdown } from './report.js';
+import { analyzeLogs } from './logs/analyze.js';
+import { compareToMarkdown, logsToMarkdown, siteToMarkdown, toMarkdown } from './report.js';
 import { auditSite, compareSites } from './site.js';
 
 const server = new McpServer({ name: 'geo-auditor', version: '0.1.0' });
@@ -80,6 +81,34 @@ server.registerTool(
     try {
       const results = await compareSites(urls, { maxTemplates });
       return { content: [{ type: 'text', text: format === 'json' ? JSON.stringify(results, null, 2) : compareToMarkdown(results) }] };
+    } catch (e) {
+      return errorResult(e);
+    }
+  },
+);
+
+server.registerTool(
+  'analyze_crawler_logs',
+  {
+    title: 'Which search and AI crawlers visit a site, from its server logs',
+    description:
+      'Reads web-server log files on this machine (W3C/IIS, Azure AppServiceHTTPLogs JSON, Cloudflare Logpush JSON, nginx/Apache ' +
+      'combined; plain or .gz; files or directories) and reports per crawler: requests, pages, refusals, 404s, and whether each ' +
+      'request came from the operator\'s published IP ranges (verified / spoofed / behind CDN). Also counts user-triggered AI ' +
+      'fetches (evidence the site is used in live AI answers) and visits referred by AI answers. With `site`, joins the pages AI ' +
+      'reads most with a site audit to show which templates lack structured data.',
+    inputSchema: {
+      paths: z.array(z.string()).min(1).describe('Local log files or directories.'),
+      site: z.string().optional().describe('Home page to audit and join with the most-crawled pages, e.g. "www.example.com".'),
+      verify: z.boolean().default(true).describe('Verify crawler IPs against published ranges (downloads them).'),
+      format: z.enum(['markdown', 'json']).default('markdown'),
+    },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  async ({ paths, site, verify, format }) => {
+    try {
+      const report = await analyzeLogs(paths, { site, verify });
+      return { content: [{ type: 'text', text: format === 'json' ? JSON.stringify(report, null, 2) : logsToMarkdown(report) }] };
     } catch (e) {
       return errorResult(e);
     }

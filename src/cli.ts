@@ -1,13 +1,16 @@
 #!/usr/bin/env node
 import { parseArgs } from 'node:util';
 import { auditUrl } from './audit.js';
-import { compareToMarkdown, siteToMarkdown, toMarkdown } from './report.js';
+import { analyzeLogs } from './logs/analyze.js';
+import { compareToMarkdown, logsToMarkdown, siteToMarkdown, toMarkdown } from './report.js';
 import { auditSite, compareSites } from './site.js';
 
 const USAGE = `Usage:
   geo-audit [page] <url> [more urls...]     audit single pages
   geo-audit site <url>                      audit a site, one sample per template from the sitemap
   geo-audit compare <url> <url> [...]       site audits side by side (e.g. a client vs competitors)
+  geo-audit logs <file|dir> [...] [--site <url>] [--no-verify]
+                                            which search/AI crawlers hit the site, from server logs
 
 Options: --json  --no-bot-probe  --allow-private  --templates <n> (site/compare, default 8)`;
 
@@ -18,10 +21,12 @@ const { values, positionals } = parseArgs({
     'no-bot-probe': { type: 'boolean', default: false },
     'allow-private': { type: 'boolean', default: false },
     templates: { type: 'string', default: '8' },
+    site: { type: 'string' },
+    'no-verify': { type: 'boolean', default: false },
   },
 });
 
-const mode = ['page', 'site', 'compare'].includes(positionals[0] ?? '') ? positionals.shift()! : 'page';
+const mode = ['page', 'site', 'compare', 'logs'].includes(positionals[0] ?? '') ? positionals.shift()! : 'page';
 if (!positionals.length || (mode === 'compare' && positionals.length < 2)) {
   console.error(USAGE);
   process.exit(2);
@@ -37,6 +42,9 @@ try {
     const results = await compareSites(positionals, siteOpts);
     failed = results.some((r) => 'error' in r);
     print(results, compareToMarkdown(results));
+  } else if (mode === 'logs') {
+    const report = await analyzeLogs(positionals, { verify: !values['no-verify'], site: values.site });
+    print(report, logsToMarkdown(report));
   } else {
     for (const url of positionals) {
       try {
