@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { auditUrl } from './audit.js';
 import { generateFixes } from './fixes.js';
+import { kqlReportMarkdown, loadCreds, runKqlReport } from './appinsights.js';
 import { kqlMarkdown } from './kql.js';
 import { analyzeLogs } from './logs/analyze.js';
 import { compareToMarkdown, fixesToMarkdown, logsToMarkdown, siteToMarkdown, toMarkdown } from './report.js';
@@ -18,6 +19,8 @@ const USAGE = `Usage:
   geo-audit fixes <url> [--logs <dir>] [--out <dir>]
                                             JSON-LD fixes per failing template: markup, field mapping, Razor, ticket
   geo-audit kql [--days <n>]                Application Insights queries for crawler and AI-referral charts
+  geo-audit kql --run [--creds <file>]      run them through the Application Insights API
+                                            (file: {"appId","apiKey"}; or APPINSIGHTS_APP_ID/APPINSIGHTS_API_KEY)
 
 Options: --json  --no-bot-probe  --allow-private  --templates <n> (site/compare, default 8)`;
 
@@ -33,6 +36,8 @@ const { values, positionals } = parseArgs({
     logs: { type: 'string', multiple: true },
     out: { type: 'string' },
     days: { type: 'string', default: '30' },
+    run: { type: 'boolean', default: false },
+    creds: { type: 'string' },
   },
 });
 
@@ -56,7 +61,14 @@ try {
     const report = await analyzeLogs(positionals, { verify: !values['no-verify'], site: values.site });
     print(report, logsToMarkdown(report));
   } else if (mode === 'kql') {
-    console.log(kqlMarkdown(Number(values.days) || 30));
+    const days = Number(values.days) || 30;
+    if (values.run) {
+      const report = await runKqlReport(await loadCreds(values.creds), days);
+      failed = report.results.some((r) => 'error' in r);
+      print(report, kqlReportMarkdown(report));
+    } else {
+      console.log(kqlMarkdown(days));
+    }
   } else if (mode === 'fixes') {
     const { site, fixes } = await generateFixes(positionals[0]!, { maxTemplates: siteOpts.maxTemplates, logs: values.logs });
     if (values.out) {
