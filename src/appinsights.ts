@@ -90,7 +90,7 @@ export async function runQuery(creds: AppInsightsCreds, query: string, fetchImpl
 
 /** How much of the traffic carries a user-agent: the queries see nothing without it. */
 export const PREFLIGHT = (days: number) =>
-  `requests | where timestamp > ago(${days}d) | summarize requests = sum(itemCount), withUserAgent = sumif(itemCount, isnotempty(tostring(customDimensions.UserAgent))), withReferer = sumif(itemCount, isnotempty(tostring(customDimensions.Referer)))`;
+  `requests | where timestamp > ago(${days}d) | summarize requests = sum(itemCount), withUserAgent = sumif(itemCount, isnotempty(tostring(customDimensions.UserAgent))), withReferer = sumif(itemCount, isnotempty(tostring(customDimensions.RefererHost)) or isnotempty(tostring(customDimensions.Referer)))`;
 
 export async function runKqlReport(creds: AppInsightsCreds, days: number, fetchImpl: typeof fetch = fetch) {
   const preflight = await runQuery(creds, PREFLIGHT(days), fetchImpl);

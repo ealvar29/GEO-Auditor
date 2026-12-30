@@ -49,12 +49,13 @@ export function kqlQueries(days = 30): { title: string; query: string }[] {
       ].join('\n'),
     },
     {
-      title: 'Visits from AI answers per week (needs Referer in customDimensions, or ChatGPT\'s utm_source)',
+      title: 'Visits from AI answers per week (needs RefererHost or Referer in customDimensions, or ChatGPT\'s utm_source)',
       query: [
         `requests`,
         `| where timestamp > ago(${days}d)`,
-        `| extend referer = tostring(customDimensions.Referer)`,
-        `| extend refHost = tolower(replace_regex(tostring(parse_url(referer).Host), @"^www\\.", ""))`,
+        // RefererHost is the bare host (what the Jaxon initializer logs); Referer is a full URL.
+        `| extend rawHost = coalesce(tostring(customDimensions.RefererHost), tostring(parse_url(tostring(customDimensions.Referer)).Host))`,
+        `| extend refHost = tolower(replace_regex(rawHost, @"^www\\.", ""))`,
         `| extend utm = tolower(extract(@"[?&]utm_source=([^&]+)", 1, url))`,
         `| where refHost in (${hosts}) or utm in (${hosts})`,
         `| extend source = iff(isnotempty(refHost) and refHost in (${hosts}), refHost, utm)`,
